@@ -12,7 +12,7 @@ isolated simulation; it does not acquire project components or record evidence.
 Install AutoSpan and generate a hardware-free sample:
 
 ```bash
-python -m pip install 'autospan[test,tui]==1.0.0'
+python -m pip install 'autospan[test,tui]==1.0.1'
 autospan new sample
 python -m pip install -e ./autospan-sample
 autospan console --config autospan-sample/autospan.yaml --plain --exec "sample status"

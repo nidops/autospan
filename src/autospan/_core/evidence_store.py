@@ -58,8 +58,8 @@ class LocalEvidenceStore:
         self._events_path = self.root / "events.jsonl"
         self._manifest_path = self.root / "manifest.json"
         self._events_file = self._events_path.open("a", encoding="utf-8")
-        self._artifacts: list[Artifact] = []
-        self._reserved_paths: set[Path] = set()
+        self._artifacts: dict[str, Artifact] = {}
+        self._reserved_paths: set[str] = set()
         self._lock = RLock()
         self._closed = False
         self._write_error: BaseException | None = None
@@ -233,29 +233,27 @@ class LocalEvidenceStore:
             format = _required_label(format, "format")
         scope_dir = self._scope_dir(context)
         scope_dir.mkdir(parents=True, exist_ok=True)
-        safe_source = _safe_token(source)
-        readable_name = _safe_token(name) if name else artifact_id
-        # Name allocation is guarded independently from file creation. Without
-        # this reservation set, two worker threads can both observe that the
-        # same readable name does not exist yet and select one partial path.
+        safe_source = _short_label(source)
+        readable_name = _short_label(name) if name else artifact_id[:12]
+        stem = f"{safe_source}-{readable_name}"
+        # Reserve the final path before a worker starts writing its temporary file.
         with self._lock:
             if self._closed or self._finished:
                 raise RuntimeError("Evidence store is closed")
-            final_name = f"{safe_source}-{readable_name}{suffix}"
-            final_path = scope_dir / final_name
-            if name and (
-                final_path.exists()
-                or final_path in self._reserved_paths
-                or any(item.path == final_path for item in self._artifacts)
-            ):
-                final_name = f"{safe_source}-{readable_name}-{artifact_id[:8]}{suffix}"
-                final_path = scope_dir / final_name
-                while final_path in self._reserved_paths or final_path.exists():
-                    artifact_id = uuid.uuid4().hex
-                    final_name = f"{safe_source}-{readable_name}-{artifact_id[:8]}{suffix}"
-                    final_path = scope_dir / final_name
-            self._reserved_paths.add(final_path)
-        temp_path = scope_dir / f".{final_name}.{artifact_id[:8]}.partial"
+            final_path = scope_dir / f"{stem}{suffix}"
+            while True:
+                # Names that differ only by case can refer to the same file.
+                path_key = str(final_path).casefold()
+                if (
+                    path_key not in self._reserved_paths
+                    and path_key not in self._artifacts
+                    and not final_path.exists()
+                ):
+                    break
+                artifact_id = uuid.uuid4().hex
+                final_path = scope_dir / f"{stem}-{artifact_id[:8]}{suffix}"
+            self._reserved_paths.add(path_key)
+        temp_path = scope_dir / f".{final_path.name}.{artifact_id[:8]}.partial"
         reservation = _Reservation(
             path=temp_path,
             final_path=final_path,
@@ -278,7 +276,7 @@ class LocalEvidenceStore:
                 if temp_path.exists():
                     os.replace(temp_path, final_path)
                     reservation.artifact = self._commit_reservation(
-                        reservation, complete=error is None
+                        reservation, path_key, complete=error is None
                     )
                 else:
                     self.event(
@@ -293,7 +291,7 @@ class LocalEvidenceStore:
                 error.add_note(f"Artifact finalization failed: {reporting_error!r}")
             finally:
                 with self._lock:
-                    self._reserved_paths.discard(final_path)
+                    self._reserved_paths.discard(path_key)
 
     def attach_file(
         self,
@@ -345,7 +343,9 @@ class LocalEvidenceStore:
                     "run_id": self.run_id,
                     "outcome": outcome,
                     "metadata": dict(metadata or {}),
-                    "artifacts": [_artifact_to_json(item, self.root) for item in self._artifacts],
+                    "artifacts": [
+                        _artifact_to_json(item, self.root) for item in self._artifacts.values()
+                    ],
                 }
                 # Invalid metadata leaves the run open. Once staged, retries publish
                 # the same verdict and snapshot, even if a caller supplies new values.
@@ -365,20 +365,22 @@ class LocalEvidenceStore:
     def artifacts(self) -> tuple[Artifact, ...]:
         """Return a stable snapshot of committed artifacts."""
         with self._lock:
-            return tuple(self._artifacts)
+            return tuple(self._artifacts.values())
 
     def _scope_dir(self, context: EvidenceContext) -> Path:
         test_dir = (
             self.root / "session"
             if context.test_id is None
-            else self.root / "tests" / _safe_token(context.test_id)
+            else self.root / "t" / _short_id(context.test_id)
         )
         identity = context.step_uid or context.step_id
         if identity is None:
             return test_dir
-        return test_dir / "steps" / _safe_token(identity)
+        return test_dir / "s" / _short_id(identity)
 
-    def _commit_reservation(self, reservation: _Reservation, *, complete: bool) -> Artifact:
+    def _commit_reservation(
+        self, reservation: _Reservation, path_key: str, *, complete: bool
+    ) -> Artifact:
         digest = hashlib.sha256()
         with reservation.final_path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -397,7 +399,7 @@ class LocalEvidenceStore:
             attributes=reservation.attributes,
         )
         with self._lock:
-            self._artifacts.append(artifact)
+            self._artifacts[path_key] = artifact
         # Bind the artifact's original context while recording commit metadata;
         # this matters when a worker thread commits an artifact after capturing
         # a test context explicitly.
@@ -453,6 +455,22 @@ def _artifact_to_json(artifact: Artifact, root: Path) -> dict[str, Any]:
 def _make_run_id() -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     return f"{stamp}-{uuid.uuid4().hex[:8]}"
+
+
+def _short_id(value: str) -> str:
+    # Lowercase literals stay distinct on case-insensitive filesystems. Keeping
+    # them shorter than the digest prevents a literal from matching a hashed ID.
+    if len(value) < 20 and value == value.lower() and _safe_token(value) == value:
+        return value
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
+
+
+def _short_label(value: str) -> str:
+    """Readable filename fragment, bounded even for long descriptive names."""
+    label = _safe_token(value)
+    if len(label) <= 20:
+        return label
+    return f"{label[:11]}-{hashlib.sha256(value.encode('utf-8')).hexdigest()[:8]}"
 
 
 def _safe_token(value: str) -> str:

@@ -54,11 +54,12 @@ with runtime.evidence.step("Reset target"):
 
 Artifacts/events emitted on the owning thread inherit that step context.
 
-Nested and repeated labels receive distinct IDs. Artifact step directories use
-the unique ID, so long labels never become step-directory names. Sanitized or
-truncated path names include a hash to avoid collisions and remain
-bounded in bytes. Consumers should follow manifest paths rather than constructing
-paths from labels.
+Nested and repeated steps have distinct IDs, even when their labels match.
+Use the context in each manifest entry to identify the test and step.
+Resolve the artifact's `path` relative to the directory containing `manifest.json`.
+Generated directory and file names within a run are implementation details.
+AutoSpan bounds their lengths. On systems with path-length restrictions, choose
+a short evidence root to leave room for the run ID and temporary filenames.
 
 ## Worker threads
 
@@ -94,12 +95,12 @@ Close file handles and join producer workers inside the reservation block, befor
 it exits. Successful exit commits with `complete=True`; an exception commits the
 available file with `complete=False`. A reservation with no file records
 `artifact_missing`. Hashing or finalization errors propagate and fail the run.
-Reservations must finish before the owning evidence run closes. Manifest paths
-are relative to the run directory.
+Reservations must finish before the owning evidence run closes.
 
-Readable names are collision-safe even when multiple worker threads commit artifacts at
-the same time. Artifact suffixes are validated so a producer cannot escape the evidence
-directory through a crafted path.
+Recorders can reserve the same name concurrently. The store assigns distinct
+filenames and treats names that differ only by case as a collision on every
+platform. Artifact suffixes are validated so a producer cannot escape the
+evidence directory through a crafted path.
 
 ## Finalization and recovery
 

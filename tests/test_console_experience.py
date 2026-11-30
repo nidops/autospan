@@ -298,7 +298,7 @@ def test_dismissing_applied_search_restores_live_failures(dismiss) -> None:
             assert app.status == 7
             if dismiss == "ctrl+g":
                 assert app._log_view.max_scroll_y > 0
-                assert app._log_view.scroll_y == app._log_view.max_scroll_y
+                await _until(pilot, lambda: app._log_view.scroll_y == app._log_view.max_scroll_y)
 
     asyncio.run(scenario())
 

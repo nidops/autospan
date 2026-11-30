@@ -342,7 +342,7 @@ def test_install_verifier_extracts_only_bounded_regular_files(tmp_path, member_n
             assert not (tmp_path / "source").exists()
 
 
-@pytest.mark.parametrize("label", ["CON", "CON.log", "COM1.trace"])
+@pytest.mark.parametrize("label", ["CON", "CON.log", "COM1.trace", "con", "com1.trace"])
 def test_reserved_windows_artifact_scope_names_are_portable(tmp_path, label):
     from pathlib import PureWindowsPath
 

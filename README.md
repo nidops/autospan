@@ -26,7 +26,7 @@ These commands use a POSIX shell. On Windows, create the environment with
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install 'autospan[test,tui]==1.0.0'
+python -m pip install 'autospan[test,tui]==1.0.1'
 autospan new sample
 python -m pip install -e './autospan-sample[dev]'
 autospan plan --config autospan-sample/autospan.yaml

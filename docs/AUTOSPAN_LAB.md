@@ -11,7 +11,7 @@
 Install the published package with the console extra:
 
 ```bash
-python -m pip install 'autospan[tui]==1.0.0'
+python -m pip install 'autospan[tui]==1.0.1'
 python -m autospan.demos --check
 python -m autospan.demos
 ```
@@ -150,7 +150,7 @@ real project plugin and the normal `plan`, `test`, and `console` frontends.
 ## Troubleshooting
 
 **No interface opens:** use `--check` first. Textual requires
-`python -m pip install 'autospan[tui]==1.0.0'` in your active environment and an
+`python -m pip install 'autospan[tui]==1.0.1'` in your active environment and an
 interactive terminal. Use `--plain` on headless systems.
 
 **Ctrl+Space does nothing:** some terminal emulators send `Ctrl+@` instead.
